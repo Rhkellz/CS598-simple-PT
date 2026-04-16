@@ -261,25 +261,43 @@ Vec reflectedRadiance(const Ray &r, int depth, bool flag) {
     Vec y = sampleLight(spheres[7].p, spheres[7].rad, dpdf);
     Vec n_y = (y - spheres[7].p).normalize();
     
-    Vec w_i = (y - pos).normalize();
+    Vec w_i_e = (y - pos).normalize();
     bool newFlag = true;
+    double pdf;
+    Vec w_i;
+    obj.brdf.sample(n_x, o, w_i, pdf);
+    
     if (!obj.brdf.isSpecular()) {
         newFlag = false;
         if (isVisible(pos, y, 7)) {
-            double denom = dpdf * (y - pos).dot(y - pos);
-            double cosx = std::max(0.0, (n_x.dot(w_i)));
-            double cosy = std::max(0.0, (n_y.dot(w_i * -1)));
-            rad = (spheres[7].e).mult(obj.brdf.eval(n_x, o, w_i)) * cosx * cosy * (1 / denom);  // Radiance is constant over the light sphere
+            dpdf = dpdf * (y - pos).dot(y - pos) / (n_y.dot(w_i_e * -1.0)); // change of measure
+
+            double w_e = (dpdf * dpdf) / (dpdf * dpdf + pdf * pdf);
+            double cosx = std::max(0.0, (n_x.dot(w_i_e)));
+            double cosy = std::max(0.0, (n_y.dot(w_i_e * -1)));
+            rad = (spheres[7].e).mult(obj.brdf.eval(n_x, o, w_i_e)) * cosx * cosy * w_e * (1 / dpdf);  // Radiance is constant over the light sphere
         }
     }
 
     double p = depth < rrDepth ? 1 : survivalProb; // Indirect illumination
     if (rng() < p) {
-        double pdf;
-        obj.brdf.sample(n_x, o, w_i, pdf);
         Ray next(pos, w_i);
+        double t_y;
+        int id_y = 0;
+        intersect(next, t_y, id_y);
+        Vec y_r = next.o + next.d.mult(t_y);
         float cosTheta = w_i.dot(n_x);
-        rad = rad + reflectedRadiance(next, ++depth, newFlag).mult(obj.brdf.eval(n_x, o, w_i)) * (cosTheta / (p * pdf));
+
+        if (id_y == 7) {
+            Vec n_y_r = (y_r - spheres[7].p).normalize();
+            double pdf_e = dpdf * (y_r - pos).dot(y_r - pos) / (n_y_r.dot(w_i * -1.0));
+
+            double w_r = (pdf * pdf) / (pdf * pdf + pdf_e * pdf_e);
+
+            rad = rad + spheres[7].e.mult(obj.brdf.eval(n_x, o, w_i)) * (cosTheta * w_r / (p * pdf));
+        }
+
+        rad = rad + reflectedRadiance(next, depth + 1, newFlag).mult(obj.brdf.eval(n_x, o, w_i))* cosTheta * (1 / pdf);
     }
     /*
     Tips
